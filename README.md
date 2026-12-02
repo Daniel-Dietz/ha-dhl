@@ -1,9 +1,11 @@
 # DHL Parcel Tracker
 
+<!-- ha-marketplace:exclude-start -->
 [![Release](https://img.shields.io/github/v/release/ha-parcel-integrations/ha-dhl.svg)](https://github.com/ha-parcel-integrations/ha-dhl/releases)
 [![Downloads](https://img.shields.io/github/downloads/ha-parcel-integrations/ha-dhl/total.svg)](https://github.com/ha-parcel-integrations/ha-dhl/releases)
 [![Marketplace](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://hacs.xyz)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+<!-- ha-marketplace:exclude-end -->
 
 > 📦 Part of [**ha-parcel-integrations**](https://ha-parcel-integrations.github.io/), a family of package-tracking integrations for Home Assistant that all publish the same parcel format, statuses and events, so they plug into cross-carrier automations and the optional [Parcel Aggregator](https://github.com/ha-parcel-integrations/ha-parcel-aggregator). Browse the other carriers on the website.
 >
@@ -100,6 +102,7 @@ account, no login, no postcode.
   Each tracked parcel costs one call per update, so the standard key covers
   about five parcels in transit at once (see [API Tracking](#api-tracking)).
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (recommended)
@@ -115,6 +118,7 @@ Or click the button below to open it directly in the Marketplace:
 ### Manual
 
 Copy `custom_components/dhl` into your `config/custom_components/` folder and restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
@@ -274,6 +278,10 @@ triggers:
 - **DHL gives an exact number only near the end** ("Nur noch 2 Zustellstopps"). Further away it says "more than 10/20/…/50"; `stops_away` is then that number and `raw.stops_away_is_minimum` is `true`.
 - **Only when DHL unlocks live tracking.** DHL's website shows it once the recipient's postal code is entered, which this integration cannot send. A parcel looked up by number, or one in your account that is addressed to someone else, stays locked, and `stops_away` is then `null`. Whether DHL unlocks it for parcels addressed to the account holder has not been seen yet; the first stop count logs a warning asking you to confirm it.
 - **It is as fresh as the last poll.**
+
+### Next expected update
+
+The diagnostic **Next expected update** timestamp estimates the next automatic refresh from the last successful retrieval and the current coordinator interval, including dynamic and overnight intervals. It is unknown before the first successful retrieval or when automatic polling is suspended. The `poll_paused` attribute distinguishes intentional suspension from an unknown estimate. A failed coordinator update makes the sensor unavailable. Scheduling delays, jitter and rate-limit retries may change the actual refresh time; consumers should allow a small grace period. The existing Last successful update sensor remains unchanged.
 
 ## Parcel status reference
 
