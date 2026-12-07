@@ -584,6 +584,19 @@ in flight (see *API source* above).
 
 ## Diagnostics
 
+The next-update forecast uses a separate UTC `schedule_anchor` recorded when
+the coordinator selects its next interval. Every source follows the same
+contract, so a tracking cycle can reschedule during an Express budget wait or
+stand-down without changing the last successful retrieval time. The shared
+sensor does not infer a scheduling cycle from cached parcel data.
+
+Tracking helpers report whether at least one backend actually answered a
+request; shape-filtered fallbacks, skipped requests and caught backend errors
+do not count. A successful not-found response does count. Only such a response
+advances `last_success_time`; an empty API hub likewise preserves that timestamp.
+Account polling retains its real inbox retrieval as its success evidence.
+
+
 **Redact leaves, never containers.** `TO_REDACT` deliberately excludes
 `zustellung` / `empfaenger`: those are objects, and `async_redact_data` replaces
 a redacted key's whole value, which would collapse

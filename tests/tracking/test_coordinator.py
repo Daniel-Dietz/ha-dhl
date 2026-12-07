@@ -1,5 +1,6 @@
 """Tests for the tracking coordinator: routing, fallback, queue, throttle."""
 
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 import time
 from unittest.mock import AsyncMock, patch
@@ -23,6 +24,7 @@ from custom_components.dhl.const import (
     DHLExpressThrottledError,
     ParcelStatus,
 )
+from custom_components.dhl.sensor import DHLLastUpdateSensor, DHLNextUpdateSensor
 from custom_components.dhl.tracking.coordinator import DHLTrackingCoordinator
 from custom_components.dhl.tracking.gateway import DHLGatewayError
 from custom_components.dhl.tracking.paket import DHLPaketUnreachableError
@@ -1396,3 +1398,127 @@ async def test_an_express_routed_code_waits_for_its_express_turn_before_warning(
 
     fetch_express.assert_awaited_once()
     assert "was not found on any" in caplog.text
+
+
+@pytest.mark.parametrize("cycle", ["budget", "standdown", "failed", "idle"])
+async def test_tracking_forecast_does_not_invent_retrieval_success(
+    hass, freezer, cycle
+):
+    """A later cache-only cycle must move only the scheduling timestamp."""
+    freezer.move_to("2026-06-30T12:00:00+00:00")
+    entry = _entry([EXPRESS_CODE])
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry)
+    fetch = AsyncMock(return_value=express_in_transit(EXPRESS_CODE))
+    with patch("custom_components.dhl.tracking.coordinator.async_fetch_express", fetch):
+        await coordinator.async_refresh()
+        successful = coordinator.last_success_time
+        assert successful == datetime(2026, 6, 30, 12, 0, tzinfo=UTC)
+
+        freezer.move_to("2026-06-30T13:00:00+00:00")
+        if cycle == "budget":
+            coordinator._budget.tokens = 0
+            coordinator._budget.updated_utc = time.time()
+        elif cycle == "standdown":
+            coordinator._standdown_until_utc = time.time() + 3600
+        elif cycle == "failed":
+            fetch.side_effect = DHLApiError("HTTP 500")
+        else:
+            hass.config_entries.async_update_entry(
+                entry, options={**entry.options, CONF_PARCELS: []}
+            )
+        await coordinator.async_refresh()
+
+    planned = datetime(2026, 6, 30, 13, 0, tzinfo=UTC)
+    assert coordinator.last_update_success
+    assert DHLLastUpdateSensor(coordinator, entry).native_value == successful
+    forecast = DHLNextUpdateSensor(coordinator, entry)
+    assert forecast.available
+    assert forecast.native_value == planned + coordinator.update_interval
+    assert forecast.native_value > planned
+    assert fetch.await_count == (2 if cycle == "failed" else 1)
+
+
+async def test_initial_tracking_budget_wait_has_schedule_without_success(hass, freezer):
+    """The first skipped cycle knows its schedule but has no retrieval evidence."""
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    entry = _entry([EXPRESS_CODE])
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry)
+    coordinator._budget.tokens = 0
+    coordinator._budget.updated_utc = time.time()
+    with patch(
+        "custom_components.dhl.tracking.coordinator.async_fetch_express", AsyncMock()
+    ) as fetch:
+        await coordinator.async_refresh()
+
+    assert coordinator.last_success_time is None
+    assert DHLLastUpdateSensor(coordinator, entry).native_value is None
+    assert (
+        DHLNextUpdateSensor(coordinator, entry).native_value
+        == datetime(2026, 6, 30, 13, 0, tzinfo=UTC) + coordinator.update_interval
+    )
+    fetch.assert_not_called()
+
+
+async def test_failed_keyless_round_keeps_success_evidence(hass, freezer):
+    """Caught backend errors can republish cache but cannot claim a fresh retrieval."""
+    freezer.move_to("2026-06-30T12:00:00+00:00")
+    entry = _entry([GATEWAY_CODE])
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry)
+    with patch(
+        "custom_components.dhl.tracking.coordinator.async_fetch_gateway",
+        AsyncMock(return_value={GATEWAY_CODE: gateway_element(barcode=GATEWAY_CODE)}),
+    ):
+        await coordinator.async_refresh()
+    successful = coordinator.last_success_time
+
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    with ExitStack() as stack:
+        for name in ("gateway", "mojdhl", "iberia", "hamta", "paket"):
+            stack.enter_context(
+                patch(
+                    "custom_components.dhl.tracking.coordinator.async_fetch_" + name,
+                    AsyncMock(side_effect=DHLApiError("HTTP 500")),
+                )
+            )
+        await coordinator.async_refresh()
+
+    assert successful is not None
+    assert coordinator.last_success_time == successful
+    assert (
+        DHLNextUpdateSensor(coordinator, entry).native_value
+        == datetime(2026, 6, 30, 13, 0, tzinfo=UTC) + coordinator.update_interval
+    )
+
+
+async def test_filtered_fallbacks_do_not_invent_a_successful_request(hass, freezer):
+    """A fallback adapter can return empty without issuing HTTP for this shape."""
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    entry = _entry(["X-"])
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry)
+    coordinator._standdown_until_utc = time.time() + 3600
+    with patch(
+        "custom_components.dhl.tracking.coordinator.async_fetch_gateway",
+        AsyncMock(side_effect=DHLGatewayError("HTTP 500")),
+    ):
+        await coordinator.async_refresh()
+    assert coordinator.last_success_time is None
+    assert coordinator.schedule_anchor == datetime(2026, 6, 30, 13, 0, tzinfo=UTC)
+
+
+async def test_successful_not_found_response_is_retrieval_evidence(hass, freezer):
+    """A real lookup which confirms no record still counts as a successful response."""
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    entry = _entry([EXPRESS_CODE])
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry)
+    with patch(
+        "custom_components.dhl.tracking.coordinator.async_fetch_express",
+        AsyncMock(return_value=None),
+    ) as fetch:
+        await coordinator.async_refresh()
+    fetch.assert_awaited_once()
+    assert coordinator.last_success_time == datetime(2026, 6, 30, 13, 0, tzinfo=UTC)

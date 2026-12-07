@@ -109,6 +109,7 @@ class DHLUnifiedCoordinator(DataUpdateCoordinator[list[dict]]):
         self._known_outgoing_state: dict[str, tuple[ParcelStatus, bool]] | None = None
         self._cached_device_id: str | None = None
         self.last_success_time: datetime | None = None
+        self.schedule_anchor: datetime | None = None
 
     @property
     def delivered_codes(self) -> set[str]:
@@ -177,6 +178,7 @@ class DHLUnifiedCoordinator(DataUpdateCoordinator[list[dict]]):
             self.update_interval = compute_poll_interval(
                 self.config_entry.entry_id, (self.data or []) + self.outgoing
             )
+            self.schedule_anchor = datetime.now(UTC)
             raise
 
     async def _async_poll(self) -> list[dict]:
@@ -298,7 +300,7 @@ class DHLUnifiedCoordinator(DataUpdateCoordinator[list[dict]]):
             if p.get("barcode")
         }
 
-        if not to_fetch or errors < len(to_fetch):
+        if to_fetch and errors < len(to_fetch):
             self.last_success_time = datetime.now(UTC)
 
         in_flight = normalized_active + self.outgoing
@@ -308,6 +310,9 @@ class DHLUnifiedCoordinator(DataUpdateCoordinator[list[dict]]):
             compute_poll_interval(self.config_entry.entry_id, in_flight)
             if in_flight
             else None
+        )
+        self.schedule_anchor = (
+            datetime.now(UTC) if self.update_interval is not None else None
         )
         return normalized_active
 

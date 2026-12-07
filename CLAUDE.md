@@ -1,5 +1,7 @@
 # Working in this repository
 
+Fork support metadata uses Daniel-Dietz/ha-dhl for documentation and issue_tracker. Preserve upstream attribution; fork support URLs do not change carrier authentication, polling, or parcel behavior.
+
 Home Assistant custom integration for **DHL**: an `account` source (DHL Paket
 Germany, DHL Parcel Polska — a logged-in inbox) and a `tracking` source (keyless
 lookups asked together and combined — the DHL Parcel gateway, Mój DHL, DHL
@@ -516,3 +518,7 @@ Coverage must stay **above 95%** (silver `test-coverage` rule). Run before
 committing. A code change updates the README, `ARCHITECTURE.md` and this file in
 the same commit; API mechanics go to `carrier-research/dhl/api/`, never
 here.
+
+## Next expected update diagnostic
+
+The diagnostic **Next expected update** sensor estimates the next automatic refresh from the latest scheduling cycle and its effective coordinator interval, including quiet hours and Express stand-downs. A known schedule can be displayed before the first successful retrieval; an unknown or suspended schedule has no forecast. The `poll_paused` attribute distinguishes intentional suspension from an unknown estimate. The sensor is unavailable when the coordinator reports a failed update. The estimate does not include every Home Assistant scheduling delay or rate-limit retry; allow a small grace period. **Last successful update** is separate: an empty hub that makes no carrier request, a budget-denied or cache-only cycle, and failed backend requests do not advance it. A successful carrier response, including a confirmed not-found lookup, can advance it.

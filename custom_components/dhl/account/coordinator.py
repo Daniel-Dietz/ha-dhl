@@ -157,6 +157,7 @@ class DHLCoordinator(DataUpdateCoordinator[list[dict]]):
         self._cached_device_id: str | None = None
         # Timestamp of the last successful poll (diagnostic sensor).
         self.last_success_time: datetime | None = None
+        self.schedule_anchor: datetime | None = None
         # rateLimited is in-band on every response — warn
         # only on the false->true flip, not on every poll it stays true.
         self._rate_limited_last = False
@@ -320,6 +321,7 @@ class DHLCoordinator(DataUpdateCoordinator[list[dict]]):
             self.update_interval = compute_poll_interval(
                 self.config_entry.entry_id, self.data or []
             )
+            self.schedule_anchor = datetime.now(UTC)
             raise
 
     async def _async_poll(self) -> list[dict]:
@@ -437,6 +439,7 @@ class DHLCoordinator(DataUpdateCoordinator[list[dict]]):
         self.update_interval = compute_poll_interval(
             self.config_entry.entry_id, normalized_active
         )
+        self.schedule_anchor = datetime.now(UTC)
         return normalized_active
 
     def _fire_outgoing_change_events(self, parcels: list[dict]) -> None:
