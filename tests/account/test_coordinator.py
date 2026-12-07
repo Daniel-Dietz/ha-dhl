@@ -705,3 +705,23 @@ async def test_a_claimless_refresh_reaches_the_user_as_a_reauth_request(hass):
     # The rotated token must have been persisted on the way out, or the next
     # sign-in starts from a refresh token DHL has already invalidated.
     assert entry.data[CONF_REFRESH_TOKEN] == "rotated"
+
+
+async def test_failed_account_cycle_keeps_success_and_updates_schedule(hass, freezer):
+    """A failed refresh recalculates scheduling without claiming a successful poll."""
+    freezer.move_to("2026-06-30T12:00:00+00:00")
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = _client([active_sample()])
+    coordinator = _coordinator(hass, entry, client)
+    await coordinator.async_refresh()
+    successful = coordinator.last_success_time
+    assert coordinator.schedule_anchor == successful
+
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    client.async_get_incoming.side_effect = DHLApiError("HTTP 500")
+    await coordinator.async_refresh()
+
+    assert not coordinator.last_update_success
+    assert coordinator.last_success_time == successful
+    assert coordinator.schedule_anchor == datetime(2026, 6, 30, 13, 0, tzinfo=UTC)

@@ -253,6 +253,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
         self._known_outgoing_state: dict[str, tuple[ParcelStatus, bool]] | None = None
         self._cached_device_id: str | None = None
         self.last_success_time: datetime | None = None
+        self.schedule_anchor: datetime | None = None
 
     @property
     def express_budget_available(self) -> int:
@@ -472,25 +473,30 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
         cached = self._raw_cache.get(code)
         return cached.get(BACKEND_KEY) if cached else None
 
-    async def _async_try_fallbacks(self, code: str) -> None:
+    async def _async_try_fallbacks(self, code: str) -> bool:
         """Try a code Express could not answer on DHL Freight Sweden and DHL Iberia."""
         if self._backend_of(code) == BACKEND_EXPRESS:
-            return
+            return False
         fallbacks = [
-            (BACKEND_HAMTA, "DHL Freight", async_fetch_hamta),
-            (BACKEND_IBERIA, "DHL Iberia", async_fetch_iberia),
+            (BACKEND_HAMTA, "DHL Freight", async_fetch_hamta, hamta_shaped),
+            (BACKEND_IBERIA, "DHL Iberia", async_fetch_iberia, iberia_shaped),
         ]
         answers = await asyncio.gather(
-            *(fetch(self._client, [code]) for _, _, fetch in fallbacks),
+            *(fetch(self._client, [code]) for _, _, fetch, _ in fallbacks),
             return_exceptions=True,
         )
         found = False
-        for (backend, label, _), answer in zip(fallbacks, answers, strict=True):
+        retrieved = False
+        for (backend, label, _, accepts), answer in zip(
+            fallbacks, answers, strict=True
+        ):
             if isinstance(answer, DHLApiError):
                 _LOGGER.warning("%s fetch failed for %s: %s", label, code, answer)
                 continue
             if isinstance(answer, BaseException):
                 raise answer
+            # These adapters skip unsupported shapes without making a request.
+            retrieved |= accepts(code)
             if code in answer:
                 self._store_answer(code, backend, answer[code])
                 found = True
@@ -498,22 +504,24 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
             self._fallback_misses.discard(code)
         else:
             self._fallback_misses.add(code)
+        return retrieved
 
-    async def _async_fetch_one_express(self, code: str) -> None:
+    async def _async_fetch_one_express(self, code: str) -> bool:
         """Spend the cycle's one Express request, if any, on ``code``.
 
         Whenever that leaves the code without an Express record, it falls
         through to the keyless fallbacks.
         """
-        await self._async_fetch_express_request(code)
-        await self._async_try_fallbacks(code)
+        retrieved = await self._async_fetch_express_request(code)
+        fallback_retrieved = await self._async_try_fallbacks(code)
+        return retrieved or fallback_retrieved
 
-    async def _async_fetch_express_request(self, code: str) -> None:
+    async def _async_fetch_express_request(self, code: str) -> bool:
         try:
             payload = await async_fetch_express(self._client, code)
         except DHLExpressThrottledError:
             self._register_express_throttle()
-            return
+            return False
         except DHLExpressCredentialError as err:
             self._express_disabled = True
             _LOGGER.warning(
@@ -523,20 +531,21 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
                 "last known data.",
                 err,
             )
-            return
+            return False
         except DHLApiError as err:
             _LOGGER.warning("DHL Express fetch failed for %s: %s", code, err)
             # A failed request still reached the backend and counts towards
             # its throttle. Without spending, the code stayed first in the
             # queue and was retried on every poll, outside the budget.
             self._record_express_attempt(code)
-            return
+            return False
 
         self._record_express_attempt(code)
         self._consecutive_failures = 0
         self._standdown_until_utc = None
         if payload is not None:
             self._raw_cache[code] = {**payload, BACKEND_KEY: "express"}
+        return True
 
     def _store_answer(self, code: str, backend: str, raw: dict) -> None:
         self._sources.setdefault(code, {})[backend] = raw
@@ -557,7 +566,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
 
     async def _async_run_keyless_round(
         self, codes: list[str], shapes: dict[str, str]
-    ) -> None:
+    ) -> bool:
         """Ask every keyless backend at once; a failing one costs only its own answers."""
         jobs = []
         for backend, label, accepts, fetch in _KEYLESS_CHAIN:
@@ -569,15 +578,18 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
         answers = await asyncio.gather(
             *(job for *_, job in jobs), return_exceptions=True
         )
+        retrieved = False
         for (backend, label, batch, _), answer in zip(jobs, answers, strict=True):
             if isinstance(answer, DHLApiError):
                 self._warn_round_failure(backend, label, answer)
                 continue
             if isinstance(answer, BaseException):
                 raise answer
+            retrieved = True
             for code, raw in answer.items():
                 if code in batch:
                     self._store_answer(code, backend, raw)
+        return retrieved
 
     def _warn_round_failure(self, backend: str, label: str, err: DHLApiError) -> None:
         if not isinstance(err, DHLPaketUnreachableError):
@@ -677,7 +689,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
         express_codes = [c for c in codes if shapes[c] == BACKEND_EXPRESS]
         unknown_codes = [c for c in codes if shapes[c] == BACKEND_UNKNOWN]
 
-        await self._async_run_keyless_round(codes, shapes)
+        retrieved = await self._async_run_keyless_round(codes, shapes)
 
         # A code that matched no known barcode family and no keyless backend
         # could resolve gets the Express backend too, sharing its queue with
@@ -716,7 +728,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
             and self._budget.available() >= 1
         ):
             queue = self._express_queue(express_candidates)
-            await self._async_fetch_one_express(queue[0])
+            retrieved = await self._async_fetch_one_express(queue[0]) or retrieved
         elif self._express_disabled or self._standing_down():
             # Express is out of action, so it cannot tell a fallback's code
             # apart; give the fallbacks one code that has no record yet.
@@ -726,7 +738,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
                 if c not in self._raw_cache and c not in self._fallback_misses
             ]
             if untried:
-                await self._async_try_fallbacks(untried[0])
+                retrieved = await self._async_try_fallbacks(untried[0]) or retrieved
 
         self._warn_not_found(codes, shapes)
 
@@ -817,7 +829,9 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
             if parcel.get("barcode")
         }
 
-        self.last_success_time = datetime.now(UTC)
+        # A scheduled cache-only cycle is not a successful carrier retrieval.
+        if retrieved:
+            self.last_success_time = datetime.now(UTC)
         self._schedule(normalized_active + self.outgoing)
         self._persist_cache()
         return normalized_active
@@ -842,6 +856,7 @@ class DHLTrackingCoordinator(DataUpdateCoordinator[list[dict]]):
             self.update_interval = timedelta(seconds=standdown_left)
         else:
             self.update_interval = base
+        self.schedule_anchor = datetime.now(UTC)
 
     def _fire_outgoing_change_events(self, parcels: list[dict]) -> None:
         """Fire status/delivered events for outgoing parcels.
