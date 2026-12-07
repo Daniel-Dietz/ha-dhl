@@ -318,7 +318,7 @@ async def test_no_codes_means_no_requests(hass):
 
     assert await coordinator._async_update_data() == []
     client.async_get_shipments.assert_not_awaited()
-    assert coordinator.last_success_time is not None
+    assert coordinator.last_success_time is None
 
 
 async def test_removed_codes_leave_the_cache(hass):
@@ -468,3 +468,26 @@ async def test_a_parcel_the_delivered_list_leaves_out_still_fires_delivered(
 
     assert sorted(e.data["barcode"] for e in delivered) == [CODE_A, CODE_B]
     assert [p["barcode"] for p in coordinator.delivered] == [CODE_B]
+
+
+@pytest.mark.parametrize("cached", [False, True])
+async def test_api_idle_cycle_preserves_real_retrieval_evidence(hass, freezer, cached):
+    """An empty or delivered-only API hub cannot make cached data fresh."""
+    freezer.move_to("2026-06-30T12:00:00+00:00")
+    entry = _entry([CODE_A] if cached else [])
+    coordinator, client = _coordinator(
+        hass,
+        entry,
+        {CODE_A: _delivered(CODE_A, datetime(2026, 6, 30, 11, 0, tzinfo=UTC))},
+    )
+    await coordinator.async_refresh()
+    successful = coordinator.last_success_time
+    assert (successful is not None) is cached
+    calls = client.async_get_shipments.await_count
+    freezer.move_to("2026-06-30T13:00:00+00:00")
+    await coordinator.async_refresh()
+
+    assert client.async_get_shipments.await_count == calls
+    assert coordinator.last_success_time == successful
+    assert coordinator.update_interval is None
+    assert coordinator.schedule_anchor is None

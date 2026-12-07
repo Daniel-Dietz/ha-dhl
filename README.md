@@ -9,6 +9,8 @@
 >
 > 💬 Questions or feedback? Join the discussion on the [Home Assistant community](https://community.home-assistant.io/t/packages-postnl-dhl-nl-dpd-and-gls-parcel-integration/112433/).
 
+This is the [Daniel-Dietz integration branch](https://github.com/Daniel-Dietz/ha-dhl) of [ha-parcel-integrations/ha-dhl](https://github.com/ha-parcel-integrations/ha-dhl). Fork-specific documentation and issue reports use this repository; upstream release badges and attribution retain their original provenance.
+
 A custom Home Assistant integration that tracks **DHL Paket** (Germany),
 **DHL Parcel Polska**, and — via tracking codes, no account needed — DHL
 Parcel's wider network and DHL Express. During setup, pick **Account** to log
@@ -448,3 +450,7 @@ submitting a large change.
 ## License
 
 [MIT](LICENSE)
+
+### Poll schedule diagnostics
+
+The diagnostic **Next expected update** sensor estimates the next automatic refresh from the latest scheduling cycle and its effective coordinator interval, including quiet hours and Express stand-downs. A known schedule can be displayed before the first successful retrieval; an unknown or suspended schedule has no forecast. The `poll_paused` attribute distinguishes intentional suspension from an unknown estimate. The sensor is unavailable when the coordinator reports a failed update. The estimate does not include every Home Assistant scheduling delay or rate-limit retry; allow a small grace period. **Last successful update** is separate: an empty hub that makes no carrier request, a budget-denied or cache-only cycle, and failed backend requests do not advance it. A successful carrier response, including a confirmed not-found lookup, can advance it.
