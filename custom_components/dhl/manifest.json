@@ -6,10 +6,10 @@
     "@peter-mdf"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/ha-parcel-integrations/ha-dhl",
+  "documentation": "https://github.com/Daniel-Dietz/ha-dhl",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/ha-parcel-integrations/ha-dhl/issues",
+  "issue_tracker": "https://github.com/Daniel-Dietz/ha-dhl/issues",
   "quality_scale": "silver",
   "requirements": [],
   "version": "2.1.0b1"

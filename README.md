@@ -9,6 +9,8 @@
 >
 > 💬 Questions or feedback? Join the discussion on the [Home Assistant community](https://community.home-assistant.io/t/packages-postnl-dhl-nl-dpd-and-gls-parcel-integration/112433/).
 
+This is the [Daniel-Dietz integration branch](https://github.com/Daniel-Dietz/ha-dhl) of [ha-parcel-integrations/ha-dhl](https://github.com/ha-parcel-integrations/ha-dhl). Fork-specific documentation and issue reports use this repository; upstream release badges and attribution retain their original provenance.
+
 A custom Home Assistant integration that tracks **DHL Paket** (Germany),
 **DHL Parcel Polska**, and — via tracking codes, no account needed — DHL
 Parcel's wider network and DHL Express. During setup, pick **Account** to log

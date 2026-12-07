@@ -1,5 +1,7 @@
 # Working in this repository
 
+Fork support metadata uses Daniel-Dietz/ha-dhl for documentation and issue_tracker. Preserve upstream attribution; fork support URLs do not change carrier authentication, polling, or parcel behavior.
+
 Home Assistant custom integration for **DHL**: an `account` source (DHL Paket
 Germany, DHL Parcel Polska — a logged-in inbox) and a `tracking` source (keyless
 lookups asked together and combined — the DHL Parcel gateway, Mój DHL, DHL
